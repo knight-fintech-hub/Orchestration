@@ -16,13 +16,54 @@ CONN_STR = (
 )
 
 
+import queue
+import contextlib
+
+class ConnectionPool:
+    def __init__(self, conn_str: str, max_size: int = 20):
+        self.conn_str = conn_str
+        self.pool = queue.Queue(max_size)
+        self.max_size = max_size
+        self._size = 0
+
+    def get_connection(self):
+        try:
+            return self.pool.get(block=False)
+        except queue.Empty:
+            if self._size < self.max_size:
+                self._size += 1
+                return pyodbc.connect(self.conn_str, autocommit=False)
+            return self.pool.get(block=True)
+
+    def release_connection(self, conn):
+        self.pool.put(conn)
+
+    @contextlib.contextmanager
+    def connection(self):
+        conn = self.get_connection()
+        try:
+            yield conn
+        finally:
+            self.release_connection(conn)
+
+    @contextlib.asynccontextmanager
+    async def async_connection(self):
+        """Asynchronous wrapper for the connection pool."""
+        loop = asyncio.get_event_loop()
+        conn = await loop.run_in_executor(None, self.get_connection)
+        try:
+            yield conn
+        finally:
+            await loop.run_in_executor(None, self.release_connection, conn)
+
+pool = ConnectionPool(CONN_STR)
+
 def get_conn() -> pyodbc.Connection:
     return pyodbc.connect(CONN_STR, autocommit=False)
 
-
 def init_db():
     """Create tables if they don't exist."""
-    with get_conn() as conn:
+    with pool.connection() as conn:
         cursor = conn.cursor()
         cursor.execute("""
             IF NOT EXISTS (
@@ -71,7 +112,7 @@ def init_db():
 
 def create_session(chat_id: str):
     now = datetime.now()
-    with get_conn() as conn:
+    with pool.connection() as conn:
         cursor = conn.cursor()
         cursor.execute("""
             IF NOT EXISTS (SELECT 1 FROM ttt_sessions WHERE chat_id = ?)
@@ -82,7 +123,7 @@ def create_session(chat_id: str):
 
 
 def touch_session(chat_id: str):
-    with get_conn() as conn:
+    with pool.connection() as conn:
         cursor = conn.cursor()
         cursor.execute(
             "UPDATE ttt_sessions SET updated_at = ? WHERE chat_id = ?",
@@ -92,14 +133,14 @@ def touch_session(chat_id: str):
 
 
 def session_exists(chat_id: str) -> bool:
-    with get_conn() as conn:
+    with pool.connection() as conn:
         cursor = conn.cursor()
         cursor.execute("SELECT 1 FROM ttt_sessions WHERE chat_id = ?", chat_id)
         return cursor.fetchone() is not None
 
 
 def list_sessions() -> List[Dict[str, Any]]:
-    with get_conn() as conn:
+    with pool.connection() as conn:
         cursor = conn.cursor()
         cursor.execute("""
             SELECT
@@ -129,7 +170,7 @@ def list_sessions() -> List[Dict[str, Any]]:
 
 
 def delete_session(chat_id: str) -> bool:
-    with get_conn() as conn:
+    with pool.connection() as conn:
         cursor = conn.cursor()
         cursor.execute("DELETE FROM ttt_messages WHERE chat_id = ?", chat_id)
         cursor.execute("DELETE FROM ttt_sessions WHERE chat_id = ?", chat_id)
@@ -143,7 +184,7 @@ def delete_session(chat_id: str) -> bool:
 
 def add_message(chat_id: str, role: str, content: str):
     now = datetime.now()
-    with get_conn() as conn:
+    with pool.connection() as conn:
         cursor = conn.cursor()
         cursor.execute(
             "INSERT INTO ttt_messages (chat_id, role, content, timestamp) VALUES (?, ?, ?, ?)",
@@ -156,7 +197,7 @@ def add_message(chat_id: str, role: str, content: str):
 def add_conversation(chat_id: str, user_content: str, assistant_content: str):
     """Store one row per turn — user + assistant content together."""
     now = datetime.now()
-    with get_conn() as conn:
+    with pool.connection() as conn:
         cursor = conn.cursor()
         cursor.execute(
             """INSERT INTO ttt_conversations 
@@ -169,7 +210,7 @@ def add_conversation(chat_id: str, user_content: str, assistant_content: str):
 
 
 def get_messages(chat_id: str, limit: int = 20) -> List[Dict[str, Any]]:
-    with get_conn() as conn:
+    with pool.connection() as conn:
         cursor = conn.cursor()
         cursor.execute("""
             SELECT role, content, timestamp

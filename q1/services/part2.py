@@ -4,7 +4,7 @@ from typing import Dict, List, Optional, Any
 import logging
 from transformers import AutoTokenizer, AutoModelForCausalLM, BitsAndBytesConfig
 import torch
-from stt_client import transcribe_audio_sync
+from q1.adapters.stt_client import transcribe_audio_sync
 logger = logging.getLogger(__name__)
 class LLMPIIExtractor:
     def __init__(self, model_path: str):

@@ -1,0 +1,233 @@
+
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Voice Bot Concurrency Dashboard</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <link href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.0.0/css/all.min.css" rel="stylesheet">
+    <style>
+        @import url('https://fonts.googleapis.com/css2?family=Inter:wght@300;400;600;700&family=JetBrains+Mono&display=swap');
+        
+        body {
+            background: radial-gradient(circle at top right, #0f172a, #020617);
+            font-family: 'Inter', sans-serif;
+            color: #f8fafc;
+            min-height: 100vh;
+        }
+
+        .glass {
+            background: rgba(30, 41, 59, 0.5);
+            backdrop-filter: blur(12px);
+            border: 1px solid rgba(255, 255, 255, 0.1);
+        }
+
+        .user-card {
+            transition: all 0.3s cubic-bezier(0.4, 0, 0.2, 1);
+        }
+
+        .user-card:hover {
+            transform: translateY(-4px);
+            border-color: rgba(56, 189, 248, 0.4);
+            box-shadow: 0 10px 25px -5px rgba(0, 0, 0, 0.3);
+        }
+
+        .pulse {
+            animation: pulse-animation 2s infinite;
+        }
+
+        @keyframes pulse-animation {
+            0% { box-shadow: 0 0 0 0px rgba(56, 189, 248, 0.4); }
+            100% { box-shadow: 0 0 0 15px rgba(56, 189, 248, 0); }
+        }
+
+        .chat-scroll::-webkit-scrollbar {
+            width: 4px;
+        }
+        .chat-scroll::-webkit-scrollbar-thumb {
+            background: rgba(255, 255, 255, 0.1);
+            border-radius: 10px;
+        }
+
+        .status-badge {
+            font-size: 0.65rem;
+            text-transform: uppercase;
+            letter-spacing: 0.05em;
+        }
+    </style>
+</head>
+<body class="p-6">
+
+    <div class="max-w-7xl mx-auto">
+        <!-- Header -->
+        <header class="flex justify-between items-center mb-8 glass p-6 rounded-2xl shadow-xl">
+            <div>
+                <h1 class="text-3xl font-bold bg-clip-text text-transparent bg-gradient-to-r from-sky-400 to-indigo-500">
+                    Concurrency Control Center
+                </h1>
+                <p class="text-slate-400 mt-1">Real-time Stress Test: 20 Parallel User Instances</p>
+            </div>
+            <div class="flex gap-4">
+                <button onclick="runAll()" id="run-all-btn" class="bg-sky-500 hover:bg-sky-600 px-6 py-2 rounded-xl font-semibold transition-all flex items-center gap-2 shadow-lg shadow-sky-500/20">
+                    <i class="fas fa-play text-sm"></i> Run All 20 Users
+                </button>
+                <div class="glass px-6 py-2 rounded-xl flex items-center gap-4">
+                    <div class="text-sm">
+                        <span class="text-slate-400">Total Avg Latency:</span>
+                        <span id="avg-total" class="font-mono text-sky-400 ml-1">0.00s</span>
+                    </div>
+                </div>
+            </div>
+        </header>
+
+        <!-- Grid -->
+        <div id="users-grid" class="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5 gap-4">
+            <!-- Cards will be injected here -->
+        </div>
+    </div>
+
+    <script>
+        const API_BASE = "http://127.0.0.1:1224";
+        const TOTAL_USERS = 20;
+        const PROMPTS = [
+            "Interest rates for gold loans?",
+            "Gold purity calculation?",
+            "LTV in gold loan?",
+            "EMI options?",
+            "Documents for loan?",
+            "Minimum tenure?",
+            "Can I pledge gold coins?",
+            "Guarantor needed?",
+            "Processing fees?",
+            "Loan disbursement speed?",
+            "Gold pledge rules?",
+            "22k gold ornaments?",
+            "Bank vs NBFC?",
+            "Late payment fee?",
+            "Eligibility criteria?",
+            "Loan closing process?",
+            "Top-up loan?",
+            "Safety of gold?",
+            "Digital payment?",
+            "Renewal options?"
+        ];
+
+        const usersGrid = document.getElementById('users-grid');
+        let latencies = new Array(TOTAL_USERS).fill(0);
+
+        function init() {
+            for (let i = 0; i < TOTAL_USERS; i++) {
+                const card = document.createElement('div');
+                card.className = `user-card glass rounded-2xl p-4 flex flex-col h-80 relative overflow-hidden`;
+                card.id = `user-${i}`;
+                card.innerHTML = `
+                    <div class="flex justify-between items-start mb-3">
+                        <div class="flex items-center gap-3">
+                            <div class="w-8 h-8 rounded-lg bg-indigo-500/20 flex items-center justify-center text-indigo-400 border border-indigo-500/30">
+                                <i class="fas fa-user text-xs"></i>
+                            </div>
+                            <div>
+                                <h3 class="text-sm font-semibold">User ${i + 1}</h3>
+                                <span class="status-badge text-slate-500" id="status-${i}">Idle</span>
+                            </div>
+                        </div>
+                        <div class="text-xs font-mono text-slate-500" id="time-${i}">--s</div>
+                    </div>
+                    
+                    <div class="flex-grow flex flex-col gap-2 overflow-hidden">
+                        <div class="text-[10px] text-slate-500 uppercase tracking-widest font-semibold flex items-center gap-1">
+                            <i class="fas fa-terminal"></i> Terminal
+                        </div>
+                        <div class="bg-black/40 rounded-xl p-3 flex-grow overflow-y-auto chat-scroll font-mono text-[11px] leading-relaxed" id="chat-${i}">
+                            <div class="text-slate-500 italic">Waiting to start...</div>
+                        </div>
+                    </div>
+
+                    <div class="mt-3 flex gap-2">
+                        <button onclick="runUser(${i})" class="flex-grow bg-slate-800 hover:bg-indigo-600 text-white py-1.5 rounded-lg text-xs font-medium transition-all">
+                            Test User ${i + 1}
+                        </button>
+                    </div>
+
+                    <div id="loading-${i}" class="absolute inset-0 bg-slate-900/40 hidden flex items-center justify-center backdrop-blur-[1px]">
+                        <div class="w-1.5 h-16 bg-sky-500 pulse rounded-full"></div>
+                    </div>
+                `;
+                usersGrid.appendChild(card);
+            }
+        }
+
+        async function runUser(i) {
+            const status = document.getElementById(`status-${i}`);
+            const chat = document.getElementById(`chat-${i}`);
+            const loader = document.getElementById(`loading-${i}`);
+            const timeSpan = document.getElementById(`time-${i}`);
+            const prompt = PROMPTS[i];
+
+            status.textContent = "Requesting";
+            status.className = "status-badge text-sky-400";
+            chat.innerHTML = `<div class="text-sky-300 font-bold mb-1">> PROMPT: ${prompt}</div>`;
+            loader.classList.remove('hidden');
+
+            const start = performance.now();
+            try {
+                const response = await fetch(`${API_BASE}/extract/text`, {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ text: prompt })
+                });
+
+                const data = await response.json();
+                const end = performance.now();
+                const latency = ((end - start) / 1000).toFixed(2);
+                latencies[i] = parseFloat(latency);
+
+                status.textContent = "Success";
+                status.className = "status-badge text-emerald-400";
+                timeSpan.textContent = `${latency}s`;
+                
+                chat.innerHTML += `
+                    <div class="mt-2 text-slate-300">
+                        <div class="text-emerald-400 font-bold mb-1">> ANSWER:</div>
+                        ${data.final_answer}
+                    </div>
+                `;
+            } catch (err) {
+                console.error(err);
+                status.textContent = "Error";
+                status.className = "status-badge text-rose-400";
+                chat.innerHTML += `<div class="mt-2 text-rose-500">> FAILED: ${err.message}</div>`;
+            } finally {
+                loader.classList.add('hidden');
+                updateTotal();
+            }
+        }
+
+        function runAll() {
+            const btn = document.getElementById('run-all-btn');
+            btn.disabled = true;
+            btn.classList.add('opacity-50');
+            
+            for (let i = 0; i < TOTAL_USERS; i++) {
+                setTimeout(() => runUser(i), i * 100); // Slight stagger to see animations
+            }
+            
+            setTimeout(() => {
+                btn.disabled = false;
+                btn.classList.remove('opacity-50');
+            }, 5000);
+        }
+
+        function updateTotal() {
+            const active = latencies.filter(l => l > 0);
+            if (active.length > 0) {
+                const avg = (active.reduce((a, b) => a + b, 0) / active.length).toFixed(2);
+                document.getElementById('avg-total').textContent = `${avg}s`;
+            }
+        }
+
+        init();
+    </script>
+</body>
+</html>

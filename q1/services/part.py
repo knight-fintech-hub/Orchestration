@@ -4,7 +4,7 @@ import os
 import torch
 from transformers import AutoTokenizer, AutoModelForCausalLM, BitsAndBytesConfig
 import json
-from stt_client import transcribe_audio_sync
+from q1.adapters.stt_client import transcribe_audio_sync
 
 # --- STT config ---
 SMALLEST_AI_API_KEY = os.environ.get("SMALLEST_AI_API_KEY", "YOUR_API_KEY_HERE")

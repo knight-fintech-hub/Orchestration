@@ -3,7 +3,7 @@ Quick CoT validation — tests prompt building and response parsing
 without needing the server or GPU.
 """
 
-from q1.cot import build_cot_messages, parse_cot_response
+from q1.strategies.cot import build_cot_messages, parse_cot_response
 
 # ---------------------------------------------------------------------------
 # Test 1: Prompt structure

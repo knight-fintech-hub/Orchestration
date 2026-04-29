@@ -48,7 +48,6 @@ async def transcribe_audio(
                     if not chunk:
                         break
                     await ws.send(chunk)
-                    await asyncio.sleep(0.01)
             logger.info("All chunks sent, sending CloseStream...")
             await ws.send(json.dumps({"type": "CloseStream"}))
             logger.info("CloseStream sent.")
@@ -56,7 +55,7 @@ async def transcribe_audio(
         async def receive_transcripts():
             try:
                 async for raw_msg in ws:
-                    logger.info(f"[STT raw] {str(raw_msg)[:200]}")
+                    # logger.info(f"[STT raw] {str(raw_msg)[:200]}")
                     try:
                         msg = json.loads(raw_msg)
                     except Exception:
@@ -81,9 +80,15 @@ async def transcribe_audio(
         receiver = asyncio.create_task(receive_transcripts())
 
         try:
-            await asyncio.wait_for(asyncio.gather(sender, receiver), timeout=STT_TIMEOUT)
+            # Wait for sender to finish first
+            await sender
+            # Then wait for receiver with a shorter timeout (e.g. 5 seconds) for the final transcript
+            await asyncio.wait_for(receiver, timeout=5.0)
         except asyncio.TimeoutError:
-            logger.warning(f"STT timed out after {STT_TIMEOUT}s, using partial transcript.")
+            logger.warning("STT receiver timed out after sending audio, using partial transcript.")
+            receiver.cancel()
+        except Exception as e:
+            logger.error(f"STT processing error: {e}")
             sender.cancel()
             receiver.cancel()
 
