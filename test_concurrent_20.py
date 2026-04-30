@@ -36,12 +36,16 @@ def send_stream_request(user_id, message):
         response = requests.post(URL, json={"message": message}, stream=True, timeout=600)
         
         chunk_count = 0
+        first_token_time = None
         for line in response.iter_lines():
             if line:
+                if first_token_time is None:
+                    first_token_time = time.time() - start
                 chunk_count += 1
         
         duration = time.time() - start
-        print(f"{prefix} ✅ Completed! Received {chunk_count} chunks in {duration:.2f}s")
+        ttft = first_token_time if first_token_time else 0
+        print(f"{prefix} ✅ Completed! TTFT: {ttft:.2f}s | Total: {duration:.2f}s | Chunks: {chunk_count}")
     except Exception as e:
         print(f"{prefix} ❌ Failed: {e}")
 

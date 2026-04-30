@@ -227,13 +227,17 @@ class TTTChatRequest(BaseModel):
 
 @app.post("/ttt/chat", tags=["Text-to-Text Orchestration"], summary="Chat with session + CoT routing")
 async def ttt_chat(body: TTTChatRequest):
-    """Non-streaming chat. Maintains session history, routes prompt, strips CoT tags."""
+    """
+    Non-streaming chat.
+    Maintains session history, routes prompt intelligently, strips CoT tags.
+
+    The LLM receives a comprehensive prompt that guides behavior based on input context.
+    """
     global REQUEST_COUNT
     REQUEST_COUNT += 1
     current_count = REQUEST_COUNT
     logger.info(f"\n[Request {current_count} START]")
     logger.info(f"╔════ TTT CHAT START ════╗")
-    logger.info(f"║ TTT CHAT START")
     logger.info(f"║ USER: {body.message[:100]}")
     logger.info(f"╚════════════════════════╝\n")
     try:

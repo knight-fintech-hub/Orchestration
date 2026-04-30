@@ -35,12 +35,23 @@ class PromptRoute(Enum):
     EXTRACTION   = "extraction"
     SUMMARIZE    = "summarize"
 
+def _load_specialist_prompt() -> str:
+    """Load comprehensive specialist prompt from file"""
+    try:
+        with open("q1/prompts/gold_loan_specialist.md", "r") as f:
+            return f.read()
+    except FileNotFoundError:
+        logger.warning("specialist prompt not found, using fallback")
+        return (
+            "You are a Financial Assistance Specialist. "
+            "Your role is to understand customer needs and provide helpful guidance. "
+            "Think step by step before answering. "
+            "Be warm, respectful, and professional."
+        )
+
+
 ROUTE_SYSTEM_PROMPTS: Dict[PromptRoute, str] = {
-    PromptRoute.GOLD_LOAN: (
-        "You are a professional Gold Loan Agent AI. "
-        "Help customers with gold loan queries, eligibility, interest rates, and documentation. "
-        "Think step by step before answering."
-    ),
+    PromptRoute.GENERAL: _load_specialist_prompt(),  # Use specialist prompt for all
     PromptRoute.EXTRACTION: (
         "You are a data extraction specialist. "
         "Extract structured information from the provided text and return valid JSON only. "
@@ -50,14 +61,12 @@ ROUTE_SYSTEM_PROMPTS: Dict[PromptRoute, str] = {
         "You are a summarization assistant. "
         "Provide concise, accurate summaries. Think step by step."
     ),
-    PromptRoute.GENERAL: (
-        "You are a helpful AI assistant. "
-        "Think step by step before providing your answer."
-    ),
+    PromptRoute.GOLD_LOAN: _load_specialist_prompt(),  # Fallback
 }
 
 ROUTE_KEYWORDS: Dict[PromptRoute, List[str]] = {
-    PromptRoute.GOLD_LOAN:  ["gold", "loan", "ornament", "purity", "carat", "ltv", "emi", "pledge"],
+    # No keyword-based routing - use specialist prompt for all inquiries
+    # LLM will intelligently handle what to respond to
     PromptRoute.EXTRACTION: ["extract", "parse", "json", "structured", "fields", "ocr"],
     PromptRoute.SUMMARIZE:  ["summarize", "summary", "brief", "tldr", "shorten"],
 }
@@ -66,10 +75,16 @@ MODEL_KEY = "qwen-text-to-text"
 MODEL_MEMORY_GB = 14.0  # FP16 7B model takes ~14GB
 
 def detect_route(text: str) -> PromptRoute:
+    """Route detection - only for non-general routes"""
     lower = text.lower()
-    for route, keywords in ROUTE_KEYWORDS.items():
+
+    # Check only for specific extraction/summarization routes
+    for route in [PromptRoute.EXTRACTION, PromptRoute.SUMMARIZE]:
+        keywords = ROUTE_KEYWORDS.get(route, [])
         if any(kw in lower for kw in keywords):
             return route
+
+    # Default: Send ALL other inputs through specialist prompt
     return PromptRoute.GENERAL
 
 # ---------------------------------------------------------------------------
@@ -80,23 +95,54 @@ class TTTOrchestrator:
     def __init__(self, model_path: str):
         self.model_path = model_path
         self._queue: asyncio.Queue = asyncio.Queue()
-        # High concurrency for A6000 (48GB VRAM)
-        self._semaphore = asyncio.Semaphore(12) 
+        # Optimized concurrency for A6000 (48GB VRAM) - increased from 12 to 20
+        self._semaphore = asyncio.Semaphore(20) 
         self._worker_task: Optional[asyncio.Task] = None
         db.init_db()
 
     async def start(self):
         self._worker_task = asyncio.create_task(self._inference_worker())
         logger.info("TTTOrchestrator inference worker started.")
-        asyncio.create_task(self._preload_model())
+        # CRITICAL: Block until model is fully loaded before accepting requests
+        await self._preload_model()
+        logger.info("✅ Model preloaded and ready to serve requests!")
 
     async def _preload_model(self):
         try:
             logger.info(f"Pre-loading model '{MODEL_KEY}'...")
             with gpu_manager.model_context(MODEL_KEY, self._loader, MODEL_MEMORY_GB) as md:
                 logger.info(f"Model '{MODEL_KEY}' pre-loaded successfully.")
+                # Warm-up: Run a small inference to initialize GPU kernels
+                await self._warmup_inference(md)
         except Exception as e:
             logger.error(f"Failed to pre-load model '{MODEL_KEY}': {e}")
+
+    async def _warmup_inference(self, model_data: dict):
+        """Run a small warm-up inference to initialize GPU kernels and CUDA cache"""
+        try:
+            logger.info("Running warm-up inference...")
+            tokenizer = model_data["tokenizer"]
+            model = model_data["model"]
+            
+            # Small warm-up prompt
+            warmup_text = "Hello"
+            messages = [{"role": "user", "content": warmup_text}]
+            chat_text = tokenizer.apply_chat_template(messages, tokenize=False, add_generation_prompt=True)
+            inputs = tokenizer(chat_text, return_tensors="pt").to(model.device)
+            
+            # Run inference
+            with torch.inference_mode():
+                _ = model.generate(
+                    **inputs,
+                    max_new_tokens=10,
+                    temperature=0.7,
+                    do_sample=True,
+                    pad_token_id=tokenizer.eos_token_id,
+                )
+            
+            logger.info("✅ Warm-up inference completed. GPU kernels initialized.")
+        except Exception as e:
+            logger.warning(f"Warm-up inference failed (non-critical): {e}")
 
     async def stop(self):
         if self._worker_task:
@@ -227,6 +273,9 @@ class TTTOrchestrator:
         return await future
 
     async def chat_stream(self, user_text: str, chat_id: Optional[str] = None, **kwargs) -> AsyncIterator[str]:
+        """Optimized streaming: Direct execution without queue for minimal TTFT"""
+        import time
+        start_time = time.time()
         loop = asyncio.get_running_loop()
         token_queue = asyncio.Queue()
         
@@ -234,64 +283,80 @@ class TTTOrchestrator:
         temperature = kwargs.get("temperature", 0.7)
         top_p = kwargs.get("top_p", 0.9)
 
-        async def job_closure():
+        async def run_inference():
+            """Run inference directly without queue bottleneck"""
             try:
-                # 1. Setup Session reliably
+                # 1. Setup Session
                 sid = chat_id or str(uuid.uuid4())
-                await asyncio.to_thread(db.create_session, sid) # Handles IF NOT EXISTS internally
+                await asyncio.to_thread(db.create_session, sid)
                 
                 # 2. Prepare Prompt
                 route = detect_route(user_text)
                 messages = build_cot_messages(user_text, domain_system_prompt=ROUTE_SYSTEM_PROMPTS[route])
+                
+                logger.info(f"⏱️ [{sid[:8]}] Prompt prep took: {time.time() - start_time:.3f}s")
 
                 torch.backends.cuda.matmul.allow_tf32 = True
-                with torch.inference_mode(), gpu_manager.model_context(MODEL_KEY, self._loader, MODEL_MEMORY_GB) as md:
-                    tokenizer = md["tokenizer"]
-                    model = md["model"]
-
-                    chat_text = tokenizer.apply_chat_template(messages, tokenize=False, add_generation_prompt=True)
-                    inputs = tokenizer(chat_text, return_tensors="pt").to(model.device)
-                    streamer = TextIteratorStreamer(tokenizer, skip_prompt=True, skip_special_tokens=True)
-
-                    gen_kwargs = dict(
-                        **inputs,
-                        streamer=streamer,
-                        max_new_tokens=max_new_tokens,
-                        temperature=temperature,
-                        top_p=top_p,
-                        do_sample=True,
-                        use_cache=True,
-                        pad_token_id=tokenizer.eos_token_id,
-                    )
-
-                    full_response = []
-                    def generate():
-                        model.generate(**gen_kwargs)
-
-                    def consume():
-                        for token in streamer:
-                            full_response.append(token)
-                            loop.call_soon_threadsafe(token_queue.put_nowait, token)
-
-                    gen_thread = threading.Thread(target=generate)
-                    gen_thread.start()
+                
+                # Acquire semaphore for concurrency control
+                sem_acquire_time = time.time()
+                async with self._semaphore:
+                    logger.info(f"⏱️ [{sid[:8]}] Semaphore wait: {time.time() - sem_acquire_time:.3f}s")
+                    infer_start = time.time()
                     
-                    await asyncio.to_thread(consume)
-                    await asyncio.to_thread(gen_thread.join)
+                    with torch.inference_mode(), gpu_manager.model_context(MODEL_KEY, self._loader, MODEL_MEMORY_GB) as md:
+                        tokenizer = md["tokenizer"]
+                        model = md["model"]
 
-                    # 3. Post-processing
-                    complete = "".join(full_response)
-                    cot = parse_cot_response(complete)
-                    await asyncio.to_thread(db.add_message, sid, "user", user_text)
-                    await asyncio.to_thread(db.add_message, sid, "assistant", cot.final_answer)
+                        chat_text = tokenizer.apply_chat_template(messages, tokenize=False, add_generation_prompt=True)
+                        inputs = tokenizer(chat_text, return_tensors="pt").to(model.device)
+                        streamer = TextIteratorStreamer(tokenizer, skip_prompt=True, skip_special_tokens=True)
+
+                        gen_kwargs = dict(
+                            **inputs,
+                            streamer=streamer,
+                            max_new_tokens=max_new_tokens,
+                            temperature=temperature,
+                            top_p=top_p,
+                            do_sample=True,
+                            use_cache=True,
+                            pad_token_id=tokenizer.eos_token_id,
+                        )
+
+                        full_response = []
+                        def generate():
+                            model.generate(**gen_kwargs)
+
+                        def consume():
+                            for token in streamer:
+                                full_response.append(token)
+                                loop.call_soon_threadsafe(token_queue.put_nowait, token)
+
+                        gen_thread = threading.Thread(target=generate)
+                        gen_thread.start()
+                        
+                        await asyncio.to_thread(consume)
+                        await asyncio.to_thread(gen_thread.join)
+                        
+                        logger.info(f"⏱️ [{sid[:8]}] Inference took: {time.time() - infer_start:.3f}s")
+
+                        # 3. Post-processing
+                        complete = "".join(full_response)
+                        cot = parse_cot_response(complete)
+                        await asyncio.to_thread(db.add_message, sid, "user", user_text)
+                        await asyncio.to_thread(db.add_message, sid, "assistant", cot.final_answer)
+                        logger.info(f"✅ Stream completed for chat_id={sid}, tokens={len(full_response)}, total={time.time() - start_time:.3f}s")
 
             except Exception as e:
                 logger.exception(f"Streaming error: {e}")
             finally:
                 loop.call_soon_threadsafe(token_queue.put_nowait, None)
 
-        await self._queue.put(job_closure)
+        # Start inference immediately (no queue wait!)
+        logger.info(f"⏱️ Starting inference task (queue bypass)")
+        asyncio.create_task(run_inference())
 
+        # Stream tokens as they arrive
         while True:
             token = await token_queue.get()
             if token is None: break
