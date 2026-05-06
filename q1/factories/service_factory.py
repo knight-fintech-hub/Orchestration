@@ -9,8 +9,6 @@ from q1.services.ttt_orchestrator import TTTOrchestrator
 from q1.factories.config import QWEN_MODEL_PATH
 
 logger = logging.getLogger(__name__)
-
-
 class ServiceFactory:
     """Factory for creating application services."""
 

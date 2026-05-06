@@ -16,6 +16,8 @@ from q1.services.pipeline_service import VoicePipelineService
 logger = logging.getLogger(__name__)
 
 
+
+
 class DIContainer:
     """
     Dependency Injection Container.
@@ -31,6 +33,9 @@ class DIContainer:
             cls._instance = super().__new__(cls)
             cls._instance._initialize()
         return cls._instance
+    
+
+
 
     def _initialize(self):
         """Initialize all services and dependencies."""

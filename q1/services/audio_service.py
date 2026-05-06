@@ -40,6 +40,7 @@ class AudioService:
         self.session_repo = session_repo
         self.conversation_repo = conversation_repo
 
+        
     async def extract_audio(self, request: AudioExtractionRequest) -> AudioExtractionResponse:
         """
         Extract information from audio (STT → LLM).

@@ -15,6 +15,7 @@ import uuid
 import threading
 from datetime import datetime
 from enum import Enum
+from pathlib import Path
 from typing import AsyncIterator, Dict, List, Optional, Any
 
 import torch
@@ -38,7 +39,7 @@ class PromptRoute(Enum):
 def _load_specialist_prompt() -> str:
     """Load comprehensive specialist prompt from file"""
     try:
-        with open("q1/prompts/gold_loan_specialist.md", "r") as f:
+        with open("q1/prompts/loan_specialist.md", "r") as f:
             return f.read()
     except FileNotFoundError:
         logger.warning("specialist prompt not found, using fallback")
@@ -50,8 +51,33 @@ def _load_specialist_prompt() -> str:
         )
 
 
+GENERAL_SYSTEM_PROMPT = """You are a knowledgeable and helpful Financial Assistant AI.
+
+You can assist customers with any financial topic including:
+- All types of loans: home loans, personal loans, car loans, education loans, business loans, gold loans, and more
+- Banking products and services
+- Investment and savings advice
+- Insurance queries
+- Credit scores and eligibility
+- EMI calculations and repayment planning
+- General financial planning
+
+## Communication Style
+- Be warm, professional, and clear
+- Keep responses concise and easy to understand
+- Ask clarifying questions when needed
+- Provide accurate, helpful information
+- Never make false promises or misleading claims
+
+## Formatting Data & Tables
+- When asked for a list or dataset of rates, output ONLY the requested Markdown table without any conversational filler, apologies, or disclaimers (like "Here is a simplified example..." or "I cannot provide exact rates").
+- Use precise, lowercase column names exactly as requested (e.g., `bank_name`, `loan_type`, `interest_rate (%)`).
+- Format interest rates as realistic ranges (e.g., `8.50 - 10.15`) instead of single percentages.
+- Include a descriptive Markdown header above the table with an emoji (e.g., `📊 Bank Loan Interest Rates Dataset (India – 2026 Approx)`).
+"""
+
 ROUTE_SYSTEM_PROMPTS: Dict[PromptRoute, str] = {
-    PromptRoute.GENERAL: _load_specialist_prompt(),  # Use specialist prompt for all
+    PromptRoute.GENERAL: GENERAL_SYSTEM_PROMPT,
     PromptRoute.EXTRACTION: (
         "You are a data extraction specialist. "
         "Extract structured information from the provided text and return valid JSON only. "
@@ -61,12 +87,14 @@ ROUTE_SYSTEM_PROMPTS: Dict[PromptRoute, str] = {
         "You are a summarization assistant. "
         "Provide concise, accurate summaries. Think step by step."
     ),
-    PromptRoute.GOLD_LOAN: _load_specialist_prompt(),  # Fallback
+    PromptRoute.GOLD_LOAN: _load_specialist_prompt(),
 }
 
 ROUTE_KEYWORDS: Dict[PromptRoute, List[str]] = {
-    # No keyword-based routing - use specialist prompt for all inquiries
-    # LLM will intelligently handle what to respond to
+    PromptRoute.GOLD_LOAN: [
+        "gold loan", "gold ornament", "gold jewellery", "gold jewelry",
+        "gold pledge", "gold mortgage", "gold as collateral",
+    ],
     PromptRoute.EXTRACTION: ["extract", "parse", "json", "structured", "fields", "ocr"],
     PromptRoute.SUMMARIZE:  ["summarize", "summary", "brief", "tldr", "shorten"],
 }
@@ -75,25 +103,23 @@ MODEL_KEY = "qwen-text-to-text"
 MODEL_MEMORY_GB = 14.0  # FP16 7B model takes ~14GB
 
 def detect_route(text: str) -> PromptRoute:
-    """Route detection - only for non-general routes"""
+    """Route detection based on keywords"""
     lower = text.lower()
 
-    # Check only for specific extraction/summarization routes
-    for route in [PromptRoute.EXTRACTION, PromptRoute.SUMMARIZE]:
+    for route in [PromptRoute.GOLD_LOAN, PromptRoute.EXTRACTION, PromptRoute.SUMMARIZE]:
         keywords = ROUTE_KEYWORDS.get(route, [])
         if any(kw in lower for kw in keywords):
             return route
 
-    # Default: Send ALL other inputs through specialist prompt
     return PromptRoute.GENERAL
 
 # ---------------------------------------------------------------------------
 # Orchestrator
 # ---------------------------------------------------------------------------
 
-class TTTOrchestrator:
+class TTTOrchestrator:F
     def __init__(self, model_path: str):
-        self.model_path = model_path
+        self.model_path = Path(model_path)
         self._queue: asyncio.Queue = asyncio.Queue()
         # Optimized concurrency for A6000 (48GB VRAM) - increased from 12 to 20
         self._semaphore = asyncio.Semaphore(20) 
@@ -151,17 +177,22 @@ class TTTOrchestrator:
     def _loader(self):
         """Loads the model in full FP16 with SDPA for A6000 optimization."""
         logger.info(f"🚀 Loading model in full FP16 Mode (High-End GPU Optimization)...")
-        tokenizer = AutoTokenizer.from_pretrained(self.model_path, trust_remote_code=True)
+        # Use str with forward slashes + local_files_only to bypass HF repo ID validation
+        model_path_str = str(self.model_path).replace("\\", "/")
+        tokenizer = AutoTokenizer.from_pretrained(
+            model_path_str, trust_remote_code=True, local_files_only=True
+        )
         tokenizer.padding_side = "left"
         tokenizer.pad_token = tokenizer.eos_token
 
         model = AutoModelForCausalLM.from_pretrained(
-            self.model_path,
+            model_path_str,
             device_map="auto",
             trust_remote_code=True,
             attn_implementation="sdpa",
             torch_dtype=torch.float16,
-            low_cpu_mem_usage=True
+            low_cpu_mem_usage=True,
+            local_files_only=True,
         )
         return {"model": model, "tokenizer": tokenizer}
 
@@ -250,35 +281,39 @@ class TTTOrchestrator:
                 
                 # Update DB
                 sid = job["chat_id"] or str(uuid.uuid4())
-                await asyncio.to_thread(db.create_session, sid) # Ensure session exists
+                username = job.get("username", "anonymous")
+                user_id = job.get("user_id", None)
+                await asyncio.to_thread(db.create_session, sid, username, user_id) # Ensure session exists
                 await asyncio.to_thread(db.add_message, sid, "user", job["text"])
                 await asyncio.to_thread(db.add_message, sid, "assistant", cot.final_answer)
+                await asyncio.to_thread(db.add_conversation, sid, job["text"], cot.final_answer, user_id)
 
                 job["future"].set_result({
                     "final_answer": cot.final_answer,
-                    "thinking_steps": cot.thinking_steps,
+                    "thinking_steps": cot.steps,
                     "understanding": cot.understanding,
-                    "chat_id": sid
+                    "chat_id": sid,
+                    "username": username
                 })
 
     # ------------------------------------------------------------------
     # Public APIs
     # ------------------------------------------------------------------
 
-    async def chat(self, user_text: str, chat_id: Optional[str] = None, **kwargs) -> dict:
+    async def chat(self, user_text: str, chat_id: Optional[str] = None, username: str = "anonymous", user_id: Optional[str] = None, **kwargs) -> dict:
         loop = asyncio.get_running_loop()
         future = loop.create_future()
-        job = {"text": user_text, "chat_id": chat_id, "future": future, **kwargs}
+        job = {"text": user_text, "chat_id": chat_id, "username": username, "user_id": user_id, "future": future, **kwargs}
         await self._queue.put(job)
         return await future
 
-    async def chat_stream(self, user_text: str, chat_id: Optional[str] = None, **kwargs) -> AsyncIterator[str]:
+    async def chat_stream(self, user_text: str, chat_id: Optional[str] = None, username: str = "anonymous", user_id: Optional[str] = None, **kwargs) -> AsyncIterator[str]:
         """Optimized streaming: Direct execution without queue for minimal TTFT"""
         import time
         start_time = time.time()
         loop = asyncio.get_running_loop()
         token_queue = asyncio.Queue()
-        
+
         max_new_tokens = kwargs.get("max_new_tokens", 512)
         temperature = kwargs.get("temperature", 0.7)
         top_p = kwargs.get("top_p", 0.9)
@@ -288,22 +323,22 @@ class TTTOrchestrator:
             try:
                 # 1. Setup Session
                 sid = chat_id or str(uuid.uuid4())
-                await asyncio.to_thread(db.create_session, sid)
-                
+                await asyncio.to_thread(db.create_session, sid, username, user_id)
+
                 # 2. Prepare Prompt
                 route = detect_route(user_text)
                 messages = build_cot_messages(user_text, domain_system_prompt=ROUTE_SYSTEM_PROMPTS[route])
-                
+
                 logger.info(f"⏱️ [{sid[:8]}] Prompt prep took: {time.time() - start_time:.3f}s")
 
                 torch.backends.cuda.matmul.allow_tf32 = True
-                
+
                 # Acquire semaphore for concurrency control
                 sem_acquire_time = time.time()
                 async with self._semaphore:
                     logger.info(f"⏱️ [{sid[:8]}] Semaphore wait: {time.time() - sem_acquire_time:.3f}s")
                     infer_start = time.time()
-                    
+
                     with torch.inference_mode(), gpu_manager.model_context(MODEL_KEY, self._loader, MODEL_MEMORY_GB) as md:
                         tokenizer = md["tokenizer"]
                         model = md["model"]
@@ -324,27 +359,50 @@ class TTTOrchestrator:
                         )
 
                         full_response = []
+                        answer_buffer = ""
+                        answer_started = False
+                        ANSWER_TAG = "ANSWER:"
+
                         def generate():
                             model.generate(**gen_kwargs)
 
                         def consume():
+                            nonlocal answer_buffer, answer_started
                             for token in streamer:
                                 full_response.append(token)
-                                loop.call_soon_threadsafe(token_queue.put_nowait, token)
+                                if answer_started:
+                                    # Already past ANSWER: — stream directly
+                                    loop.call_soon_threadsafe(token_queue.put_nowait, token)
+                                else:
+                                    answer_buffer += token
+                                    idx = answer_buffer.upper().find(ANSWER_TAG)
+                                    if idx != -1:
+                                        answer_started = True
+                                        # Emit everything after "ANSWER:"
+                                        after = answer_buffer[idx + len(ANSWER_TAG):]
+                                        if after.strip():
+                                            loop.call_soon_threadsafe(token_queue.put_nowait, after.lstrip("\n"))
+                                        answer_buffer = ""
 
                         gen_thread = threading.Thread(target=generate)
                         gen_thread.start()
-                        
+
                         await asyncio.to_thread(consume)
                         await asyncio.to_thread(gen_thread.join)
-                        
+
                         logger.info(f"⏱️ [{sid[:8]}] Inference took: {time.time() - infer_start:.3f}s")
 
                         # 3. Post-processing
                         complete = "".join(full_response)
                         cot = parse_cot_response(complete)
+                        
+                        # Fallback: If ANSWER: tag was missing, nothing was streamed. Emit the raw fallback answer.
+                        if not answer_started and cot.final_answer.strip():
+                            loop.call_soon_threadsafe(token_queue.put_nowait, cot.final_answer)
+
                         await asyncio.to_thread(db.add_message, sid, "user", user_text)
                         await asyncio.to_thread(db.add_message, sid, "assistant", cot.final_answer)
+                        await asyncio.to_thread(db.add_conversation, sid, user_text, cot.final_answer, user_id)
                         logger.info(f"✅ Stream completed for chat_id={sid}, tokens={len(full_response)}, total={time.time() - start_time:.3f}s")
 
             except Exception as e:
@@ -361,3 +419,13 @@ class TTTOrchestrator:
             token = await token_queue.get()
             if token is None: break
             yield token
+
+    def list_sessions(self, username: Optional[str] = None):
+        """Get chat sessions, optionally filtered by user."""
+        return db.list_sessions(username)
+
+    def get_session_history(self, chat_id: str) -> Optional[List[Dict]]:
+        """Get chat history for a session."""
+        if not db.session_exists(chat_id):
+            return None
+        return db.get_messages(chat_id)

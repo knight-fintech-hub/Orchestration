@@ -1,0 +1,138 @@
+╔═══════════════════════════════════════════════════════════════════════════╗
+║                    QUINE AI - GETTING STARTED GUIDE                       ║
+║                        Frontend Complete Setup                            ║
+╚═══════════════════════════════════════════════════════════════════════════╝
+
+📋 CHECKLIST - Follow These Steps
+
+Step 1: READ (5 minutes)
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+☐ Read SUMMARY.md for a quick overview of what's included
+☐ Understand that backend is separate (already exists)
+☐ Know that frontend needs Node.js installed
+
+Step 2: SETUP (5 minutes)
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+Windows Users:
+☐ Open Command Prompt or PowerShell
+☐ Navigate to: C:\Users\sourav.das\Desktop\Quine\frontend
+☐ Run: setup.bat
+☐ Wait for it to complete
+
+Mac/Linux Users:
+☐ Open Terminal
+☐ Navigate to: /c/Users/sourav.das/Desktop/Quine/frontend
+☐ Run: bash setup.sh
+☐ Wait for it to complete
+
+Step 3: START BACKEND (Terminal 1)
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+☐ Open a new terminal/command prompt
+☐ Navigate to: C:\Users\sourav.das\Desktop\Quine
+☐ Run: python -m q1.api
+☐ Wait until you see: "Uvicorn running on http://127.0.0.1:8000"
+☐ Keep this terminal running
+
+Step 4: START FRONTEND (Terminal 2)
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+☐ Open another new terminal/command prompt
+☐ Navigate to: C:\Users\sourav.das\Desktop\Quine\frontend
+☐ Run: npm run dev
+☐ Wait until you see: "Local: http://localhost:3000/"
+☐ Keep this terminal running
+
+Step 5: OPEN BROWSER
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+☐ Open your browser (Chrome, Firefox, Safari, Edge)
+☐ Go to: http://localhost:3000
+☐ You should see the Quine AI login page
+
+Step 6: LOGIN
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+☐ Email: Type any email (e.g., demo@example.com)
+☐ Password: Type any password (e.g., password123)
+☐ Click "Login" button
+☐ You're now logged in!
+
+Step 7: CHAT
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+☐ Type a message in the input field
+☐ Press Enter or click Send button
+☐ Watch the response stream in real-time
+☐ Try multiple messages
+☐ See history appear in the sidebar
+
+🎉 SUCCESS! You're running Quine AI!
+
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+📚 DOCUMENTATION
+
+For more information, see:
+
+QUICK_START.md
+  └─ Quick commands and common tasks
+
+INSTALL.md
+  └─ Detailed step-by-step installation
+
+SETUP.md
+  └─ Configuration and customization
+
+README.md
+  └─ Complete project documentation
+
+ARCHITECTURE.md
+  └─ System design and deployment
+
+INDEX.md
+  └─ File organization and navigation
+
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+🔧 USEFUL COMMANDS
+
+npm run dev       → Start development server
+npm run build     → Build for production
+npm run preview   → Preview production build
+npm run lint      → Check code quality
+
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+⚠️  TROUBLESHOOTING
+
+If something doesn't work:
+
+1. Check backend is running (Terminal 1)
+2. Check frontend is running (Terminal 2)
+3. Open browser console: Press F12
+4. Check for error messages
+5. Restart both (stop and run again)
+6. Read INSTALL.md for common issues
+
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+🎯 NEXT STEPS
+
+After getting it running:
+
+1. Customize colors in tailwind.config.js
+2. Change "Quine" to your app name
+3. Replace demo auth with real backend
+4. Add custom features
+5. Deploy to production (see ARCHITECTURE.md)
+
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+Need help?
+
+- Browser console shows JavaScript errors (F12)
+- Backend logs show server errors
+- Network tab shows API communication (F12 → Network)
+- Check INSTALL.md troubleshooting section
+
+Everything you need is included in the frontend folder! 🚀
+
+Ready to start? Run setup.bat (Windows) or bash setup.sh (Mac/Linux)
+
+Enjoy! 💬🤖

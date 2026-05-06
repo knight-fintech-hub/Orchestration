@@ -19,19 +19,21 @@ class SessionRepository(BaseRepository):
         """Initialize repository and ensure DB is initialized."""
         db.init_db()
 
-    def create(self, chat_id: str) -> Dict[str, Any]:
+    def create(self, chat_id: str, username: str = "anonymous", user_id: Optional[str] = None) -> Dict[str, Any]:
         """
         Create a new session.
 
         Args:
             chat_id: Unique session ID
+            username: User who owns this session
+            user_id: Optional user ID from auth
 
         Returns:
             Session dict
         """
-        logger.info(f"Creating session: {chat_id}")
-        db.create_session(chat_id)
-        return {"chat_id": chat_id, "created_at": datetime.now().isoformat()}
+        logger.info(f"Creating session: {chat_id} for user: {username}")
+        db.create_session(chat_id, username, user_id)
+        return {"chat_id": chat_id, "username": username, "created_at": datetime.now().isoformat()}
 
     def read(self, chat_id: str) -> Optional[Dict[str, Any]]:
         """
@@ -64,22 +66,24 @@ class SessionRepository(BaseRepository):
         logger.info(f"Deleting session: {chat_id}")
         return db.delete_session(chat_id)
 
-    def list(self, limit: int = 100, offset: int = 0) -> List[Dict[str, Any]]:
-        """List all sessions."""
-        logger.info(f"Listing sessions (limit={limit}, offset={offset})")
-        sessions = db.list_sessions()
+    def list(self, username: Optional[str] = None, limit: int = 100, offset: int = 0) -> List[Dict[str, Any]]:
+        """List sessions, optionally filtered by username."""
+        logger.info(f"Listing sessions for user={username} (limit={limit}, offset={offset})")
+        sessions = db.list_sessions(username)
         return sessions[offset : offset + limit]
 
     def exists(self, chat_id: str) -> bool:
         """Check if session exists."""
         return db.session_exists(chat_id)
 
-    def get_or_create(self, chat_id: Optional[str] = None) -> str:
+    def get_or_create(self, chat_id: Optional[str] = None, username: str = "anonymous", user_id: Optional[str] = None) -> str:
         """
         Get existing session or create new one.
 
         Args:
             chat_id: Optional session ID
+            username: Username for new session
+            user_id: Optional user ID from auth
 
         Returns:
             Chat ID (new or existing)
@@ -90,6 +94,6 @@ class SessionRepository(BaseRepository):
 
         import uuid
         new_chat_id = chat_id or str(uuid.uuid4())
-        self.create(new_chat_id)
-        logger.info(f"Created new session: {new_chat_id}")
+        self.create(new_chat_id, username, user_id)
+        logger.info(f"Created new session: {new_chat_id} for user: {username}")
         return new_chat_id

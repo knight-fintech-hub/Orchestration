@@ -11,13 +11,9 @@ from q1.adapters.tts_adapter import TTSAdapter
 from q1.repositories.session_repository import SessionRepository
 from q1.repositories.conversation_repository import ConversationRepository
 from q1.dtos.audio_dto import VoicePipelineRequest, VoicePipelineResponse
-
 logger = logging.getLogger(__name__)
-
-
 class VoicePipelineService:
     """Service for full voice pipeline orchestration."""
-
     def __init__(
         self,
         stt_adapter: STTAdapter,
@@ -55,10 +51,8 @@ class VoicePipelineService:
             Response with output audio and metadata
         """
         logger.info(f"VoicePipelineService.process_voice_pipeline: {request.audio_path}")
-
         # Get or create session
         chat_id = self.session_repo.get_or_create(request.chat_id)
-
         try:
             # Step 1: Transcribe audio
             logger.info("[Pipeline] Step 1: STT transcription")

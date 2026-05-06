@@ -4,6 +4,7 @@ Load environment variables once at startup.
 """
 
 import os
+import socket
 from pathlib import Path
 from dotenv import load_dotenv
 
@@ -24,12 +25,32 @@ TEXT_MODEL_KEY = "qwen-text-to-text"
 TEXT_MODEL_MEMORY_GB = 10.0
 
 # === API Configuration ===
-API_BASE = "http://127.0.0.1:1224"
-API_HOST = "127.0.0.1"
-API_PORT = 1224
+API_HOST = os.environ.get("API_HOST", "127.0.0.1")
+
+def _find_available_port(preferred_port: int = 1224) -> int:
+    """Find an available port, starting from preferred_port."""
+    port = preferred_port
+    max_attempts = 10
+    for _ in range(max_attempts):
+        sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+        try:
+            result = sock.connect_ex((API_HOST, port))
+            if result != 0:  # Port is available
+                return port
+            port += 1
+        finally:
+            sock.close()
+    raise RuntimeError(f"No available ports found between {preferred_port} and {preferred_port + max_attempts}")
+
+API_PORT = int(os.environ.get("API_PORT", _find_available_port(1224)))
+API_BASE = f"http://{API_HOST}:{API_PORT}"
 
 # === UI Configuration ===
 UI_PORT = 7863
+
+# === GPU Configuration ===
+GPU_TIMEOUT_SECONDS = int(os.environ.get("GPU_TIMEOUT_SECONDS", "300"))
+MODEL_LOAD_TIMEOUT_SECONDS = int(os.environ.get("MODEL_LOAD_TIMEOUT_SECONDS", "120"))
 
 # === Validation ===
 def validate_config():

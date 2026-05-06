@@ -19,7 +19,7 @@ class ConversationRepository(BaseRepository):
         """Initialize repository and ensure DB is initialized."""
         db.init_db()
 
-    def create(self, chat_id: str, user_content: str, assistant_content: str) -> Dict[str, Any]:
+    def create(self, chat_id: str, user_content: str, assistant_content: str, user_id: str = None) -> Dict[str, Any]:
         """
         Create a new conversation turn (user message + assistant response).
 
@@ -27,12 +27,13 @@ class ConversationRepository(BaseRepository):
             chat_id: Session ID
             user_content: User's message
             assistant_content: Assistant's response
+            user_id: Optional user ID from auth
 
         Returns:
             Conversation record
         """
         logger.info(f"Recording conversation: {chat_id}")
-        db.add_conversation(chat_id, user_content, assistant_content)
+        db.add_conversation(chat_id, user_content, assistant_content, user_id)
         return {
             "chat_id": chat_id,
             "user_content": user_content,

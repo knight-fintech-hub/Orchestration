@@ -13,8 +13,6 @@ from enum import Enum
 from q1.adapters.llm_adapter import LLMAdapter
 
 logger = logging.getLogger(__name__)
-
-
 class CallOutcome(Enum):
     """Final call outcomes"""
     INTERESTED_STEPS_SHARED = "Interested – Steps Shared"
@@ -23,7 +21,6 @@ class CallOutcome(Enum):
     WRONG_NUMBER = "Wrong Number"
     TRANSFERRED_TO_RM = "transferred_to_rm"
     IN_PROGRESS = "in_progress"
-
 
 class ConversationNode(Enum):
     """Call flow nodes"""

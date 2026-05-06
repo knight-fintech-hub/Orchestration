@@ -60,6 +60,52 @@ class TextRequest(BaseModel):
 ACTIVE_REQUESTS = 0
 REQUEST_COUNT = 0
 
+# --- Auth Models ---
+class SignupRequest(BaseModel):
+    username: str
+    email: str
+    password: str
+
+class LoginRequest(BaseModel):
+    email: str
+    password: str
+
+@app.post("/auth/signup", tags=["Auth"], summary="Register a new user")
+async def signup(body: SignupRequest):
+    import uuid
+    import q1.repositories.db as db
+    
+    # Very basic validation
+    if len(body.password) < 6:
+        raise HTTPException(status_code=400, detail="Password must be at least 6 characters")
+        
+    user_id = str(uuid.uuid4())
+    success = db.create_user(user_id=user_id, username=body.username, useremail=body.email)
+    if not success:
+        raise HTTPException(status_code=400, detail="User with this email already exists")
+        
+    return {
+        "success": True, 
+        "user": {"id": user_id, "username": body.username, "email": body.email},
+        "token": "mock-token-" + user_id  # Real implementation should use JWT
+    }
+
+@app.post("/auth/login", tags=["Auth"], summary="Login existing user")
+async def login(body: LoginRequest):
+    import q1.repositories.db as db
+    
+    user = db.get_user_by_email(body.email)
+    if not user:
+        raise HTTPException(status_code=401, detail="Invalid credentials")
+        
+    # In a real app we would verify password hash here
+    
+    return {
+        "success": True,
+        "user": {"id": user["id"], "username": user["username"], "email": user["useremail"]},
+        "token": "mock-token-" + user["id"]
+    }
+
 @app.post("/extract/text", tags=["Extraction"], summary="Chat with LLM")
 async def extract_from_text(body: TextExtractionRequest):
     """Send text to LLM and get structured response."""
@@ -220,6 +266,8 @@ async def voice_pipeline(
 class TTTChatRequest(BaseModel):
     message: str = Field(..., description="User message")
     chat_id: Optional[str] = Field(default=None, description="Session ID (omit to start new)")
+    username: str = Field(default="anonymous", description="Username for the session")
+    user_id: Optional[str] = Field(default=None, description="User ID from auth")
     max_new_tokens: Optional[int] = Field(default=512)
     temperature: Optional[float] = Field(default=0.7)
     top_p: Optional[float] = Field(default=0.9)
@@ -244,6 +292,8 @@ async def ttt_chat(body: TTTChatRequest):
         result = await ttt.chat(
             user_text=body.message,
             chat_id=body.chat_id,
+            username=body.username,
+            user_id=body.user_id,
             max_new_tokens=body.max_new_tokens,
             temperature=body.temperature,
             top_p=body.top_p,
@@ -271,6 +321,8 @@ async def ttt_chat_stream(body: TTTChatRequest):
             async for token in ttt.chat_stream(
                 user_text=body.message,
                 chat_id=body.chat_id,
+                username=body.username,
+                user_id=body.user_id,
                 max_new_tokens=body.max_new_tokens,
                 temperature=body.temperature,
                 top_p=body.top_p,
@@ -286,9 +338,9 @@ async def ttt_chat_stream(body: TTTChatRequest):
     return StreamingResponse(event_generator(), media_type="text/event-stream")
 
 
-@app.get("/ttt/sessions", tags=["Text-to-Text Orchestration"], summary="List all chat sessions")
-async def ttt_list_sessions():
-    return ttt.list_sessions()
+@app.get("/ttt/sessions", tags=["Text-to-Text Orchestration"], summary="List chat sessions (optionally filtered by username)")
+async def ttt_list_sessions(username: Optional[str] = None):
+    return ttt.list_sessions(username)
 
 
 @app.get("/ttt/sessions/{chat_id}", tags=["Text-to-Text Orchestration"], summary="Get session history")
