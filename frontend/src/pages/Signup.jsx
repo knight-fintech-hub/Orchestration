@@ -41,7 +41,7 @@ export default function Signup() {
         <div className="text-center mb-8">
           <div className="flex justify-center mb-4">
             <div className="w-16 h-16 bg-white rounded-full flex items-center justify-center shadow-lg">
-              <span className="text-2xl font-bold text-blue-600">Q</span>
+              <span className="text-2xl font-bold text-blue-600">A</span>
             </div>
           </div>
           <h1 className="text-3xl font-bold text-white mb-2">Create Account</h1>

@@ -11,6 +11,7 @@ from q1.adapters import BaseAdapter
 logger = logging.getLogger(__name__)
 
 
+
 class LLMAdapter(BaseAdapter):
     """Adapter for Qwen LLM via TTT Orchestrator."""
 

@@ -117,7 +117,7 @@ def detect_route(text: str) -> PromptRoute:
 # Orchestrator
 # ---------------------------------------------------------------------------
 
-class TTTOrchestrator:F
+class TTTOrchestrator:
     def __init__(self, model_path: str):
         self.model_path = Path(model_path)
         self._queue: asyncio.Queue = asyncio.Queue()
